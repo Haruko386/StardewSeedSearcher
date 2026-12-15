@@ -17,6 +17,8 @@ let monsterLevelConditions = [];
 let nextMonsterLevelIndex = 1;
 
 let ALL_CART_ITEM_NAMES = [];
+let remixedBundleCatalog = [];
+let loadingRemixedBundles = false;
 
 const elements = {
     form: document.getElementById('searchForm'),
@@ -60,6 +62,10 @@ const elements = {
     cartEnabled: document.getElementById('cartEnabled'),
     cartConfig: document.getElementById('cartConfig'),
     cartConditionsContainer: document.getElementById('cartConditionsContainer'),
+    remixedBundlesEnabled: document.getElementById('remixedBundlesEnabled'),
+    remixedBundlesConfig: document.getElementById('remixedBundlesConfig'),
+    remixedBundleConditions: document.getElementById('remixedBundleConditions'),
+    remixedBundlesStatus: document.getElementById('remixedBundlesStatus'),
     cartConditionError: document.getElementById('cartConditionError')
 };
 
@@ -169,6 +175,93 @@ elements.cartEnabled.addEventListener('change', (e) => {
     elements.cartConfig.style.display = e.target.checked ? 'block' : 'none';
     elements.cartConfig.querySelectorAll('input, select').forEach(el => el.disabled = !e.target.checked);
 });
+
+function updateRemixedBundleItems(row) {
+    const roomId = row.querySelector('.remixed-bundle-room').value;
+    const bundleId = row.querySelector('.remixed-bundle-name').value;
+    const bundle = remixedBundleCatalog.find(room => room.id === roomId)?.bundles.find(bundle => bundle.id === bundleId);
+    const details = row.querySelector('.remixed-bundle-items');
+    const list = details.querySelector('.remixed-bundle-item-list');
+    const summary = details.querySelector('summary');
+    details.hidden = !bundle;
+    details.open = false;
+    summary.textContent = '指定物品（可选）';
+    list.replaceChildren();
+    for (const item of bundle?.items ?? []) {
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.value = item.id;
+        checkbox.addEventListener('change', () => {
+            const count = list.querySelectorAll('input:checked').length;
+            summary.textContent = count ? `指定物品（${count} 项）` : '指定物品（可选）';
+        });
+        label.append(checkbox, item.name);
+        list.appendChild(label);
+    }
+}
+
+function updateRemixedBundleOptions(row) {
+    const roomId = row.querySelector('.remixed-bundle-room').value;
+    const room = remixedBundleCatalog.find(room => room.id === roomId);
+    row.querySelector('.remixed-bundle-name').replaceChildren(new Option('请选择', ''),
+        ...(room?.bundles ?? []).map(bundle => new Option(bundle.name, bundle.id)));
+    updateRemixedBundleItems(row);
+}
+
+function fillRemixedBundleRooms(row) {
+    row.querySelector('.remixed-bundle-room').replaceChildren(new Option('请选择', ''),
+        ...remixedBundleCatalog.map(room => new Option(room.name, room.id)));
+}
+
+function updateRemixedBundleRemoveButtons() {
+    const rows = elements.remixedBundleConditions.children;
+    for (const row of rows) row.querySelector('.btn-remove').hidden = rows.length === 1;
+}
+
+function addRemixedBundleCondition() {
+    const template = document.getElementById('remixedBundleConditionTemplate');
+    const row = template.content.firstElementChild.cloneNode(true);
+    fillRemixedBundleRooms(row);
+    row.querySelector('.remixed-bundle-room').addEventListener('change', () => updateRemixedBundleOptions(row));
+    row.querySelector('.remixed-bundle-name').addEventListener('change', () => updateRemixedBundleItems(row));
+    row.querySelector('.btn-remove').addEventListener('click', () => {
+        row.remove();
+        updateRemixedBundleRemoveButtons();
+    });
+    elements.remixedBundleConditions.appendChild(row);
+    updateRemixedBundleRemoveButtons();
+}
+
+async function loadRemixedBundleCatalog() {
+    if (remixedBundleCatalog.length || loadingRemixedBundles) return;
+    loadingRemixedBundles = true;
+    const status = elements.remixedBundlesStatus;
+    status.hidden = false;
+    status.textContent = '正在加载收集包…';
+    try {
+        const response = await fetch('http://localhost:5000/api/remixed-bundles');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        remixedBundleCatalog = await response.json();
+        for (const row of elements.remixedBundleConditions.children) fillRemixedBundleRooms(row);
+        status.hidden = true;
+    } catch (error) {
+        console.error('加载混合献祭数据失败:', error);
+        status.textContent = '无法加载收集包。连接后端后可重新启用筛选。';
+    } finally {
+        loadingRemixedBundles = false;
+    }
+}
+
+function updateRemixedBundlesConfig() {
+    const enabled = elements.remixedBundlesEnabled.checked;
+    elements.remixedBundlesConfig.hidden = !enabled;
+    elements.remixedBundlesConfig.disabled = !enabled;
+    if (enabled) loadRemixedBundleCatalog();
+}
+
+elements.remixedBundlesEnabled.addEventListener('change', updateRemixedBundlesConfig);
+document.getElementById('addRemixedBundleCondition').addEventListener('click', addRemixedBundleCondition);
 
 // 添加天气条件
 function addWeatherCondition() {
@@ -517,6 +610,8 @@ function updateOutputLimitMax() {
 }
 
 document.addEventListener('DOMContentLoaded', function () {
+    addRemixedBundleCondition();
+    updateRemixedBundlesConfig();
 
     // 天气条件初始化
     addWeatherCondition();
@@ -573,6 +668,7 @@ function connectWebSocket() {
     ws.onopen = () => {
         elements.connectionStatus.textContent = '✓ 已连接';
         elements.connectionStatus.className = 'connection-status connected';
+        if (elements.remixedBundlesEnabled.checked) loadRemixedBundleCatalog();
     };
 
     ws.onmessage = (event) => {
@@ -836,6 +932,17 @@ function getConditionsSummaryText() {
         });
     }
 
+    if (elements.remixedBundlesEnabled.checked) {
+        summary += "[混合献祭]\n";
+        for (const row of elements.remixedBundleConditions.children) {
+            const room = row.querySelector('.remixed-bundle-room').selectedOptions[0].text;
+            const bundle = row.querySelector('.remixed-bundle-name').selectedOptions[0].text;
+            const items = [...row.querySelectorAll('.remixed-bundle-item-list input:checked')]
+                .map(input => input.parentElement.textContent);
+            summary += `  - ${room} · ${bundle}${items.length ? `（须包含 ${items.join('、')}）` : ''}\n`;
+        }
+    }
+
     if (summary === "") summary = "未开启任何特定筛选条件（全随机搜索）\n";
     return summary;
 }
@@ -880,6 +987,16 @@ elements.form.addEventListener('submit', async (e) => {
     // 猪车
     const cartEnabled = elements.cartEnabled.checked;
     let cartConditionsData = [];
+    let remixedBundleConditions = [];
+    if (elements.remixedBundlesEnabled.checked) {
+        const selects = [...elements.remixedBundleConditions.querySelectorAll('select')];
+        if (!selects.every(select => select.reportValidity())) return;
+        remixedBundleConditions = Array.from(elements.remixedBundleConditions.children, row => ({
+            roomId: row.querySelector('.remixed-bundle-room').value,
+            bundleId: row.querySelector('.remixed-bundle-name').value,
+            itemIds: [...row.querySelectorAll('.remixed-bundle-item-list input:checked')].map(input => input.value)
+        }));
+    }
 
     // 计算起始种子
     const INT_MAX = Math.pow(2, 31) - 1; // 2147483647
@@ -1132,16 +1249,21 @@ elements.form.addEventListener('submit', async (e) => {
                 monsterLevelConditions: monsterLevelConditionsData,
                 desertFestivalCondition: desertFestivalCondition,
                 cartConditions: cartConditionsData,
+                remixedBundleConditions,
                 outputLimit // 将输出数量添加到请求中
             })
         });
 
         if (!response.ok) {
-            throw new Error('搜索请求失败');
+            const result = await response.json().catch(() => null);
+            throw new Error(result?.message || '搜索请求失败。');
         }
     } catch (error) {
         console.error('搜索错误:', error);
-        alert('搜索失败,请确保后端服务正在运行!');
+        const message = error instanceof TypeError ? '搜索失败，请确认后端服务正在运行。' : error.message;
+        elements.statusMessage.textContent = message;
+        elements.statusMessage.className = 'status-message';
+        alert(message);
         elements.searchBtn.disabled = false;
         elements.searchBtn.textContent = '🔍 开始搜索';
         elements.searchBtn.classList.remove('btn-stop');
@@ -1361,6 +1483,26 @@ function showSeedDetail(seed) {
     } else {
         elements.cartSection.style.display = 'none';
     }
+
+    const bundles = details.remixedBundles ?? [];
+    document.getElementById('remixedBundlesSection').hidden = bundles.length === 0;
+    document.getElementById('sidebarRemixedBundlesContent').replaceChildren(...bundles.map(bundle => {
+        const card = document.createElement('div');
+        card.className = 'weather-season';
+        const title = document.createElement('div');
+        title.className = 'weather-season-title';
+        const required = bundle.required < bundle.items.length ? `（任选 ${bundle.required} 项）` : '';
+        title.textContent = `${bundle.room} · ${bundle.name}${required}`;
+        const items = document.createElement('div');
+        items.className = 'weather-days';
+        const qualityNames = ['', '银星', '金星', '铱星', '铱星'];
+        items.textContent = bundle.items.map(item => {
+            const quality = qualityNames[item.quality] ?? '';
+            return `${quality}${item.name}${item.quantity > 1 ? ` × ${item.quantity}` : ''}`;
+        }).join('、');
+        card.append(title, items);
+        return card;
+    }));
 
     // 显示侧边栏
     document.getElementById('sidebarPanel').classList.add('active');

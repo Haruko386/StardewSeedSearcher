@@ -32,6 +32,7 @@ namespace StardewSeedSearcher
             List<object> monsterLevelDetails = null;
             object desertFestivalDetails = null; 
             List<object> cartMatches = null;
+            object[]? remixedBundleMatches = null;
             
             foreach (var feature in features)
             {
@@ -60,6 +61,10 @@ namespace StardewSeedSearcher
                 {
                     cartMatches = cartPredictor.GetCartMatches(seed, useLegacy);
                 }
+                else if (feature is RemixedBundlePredictor bundlePredictor)
+                {
+                    remixedBundleMatches = bundlePredictor.GetDetails(seed, useLegacy);
+                }
                 // 未来添加更多
             }
             
@@ -76,7 +81,8 @@ namespace StardewSeedSearcher
                 mineChest = mineChestDetails,
                 monsterLevel = monsterLevelDetails,
                 desertFestival = desertFestivalDetails,
-                cart = cartMatches != null ? new { matches = cartMatches } : null
+                cart = cartMatches != null ? new { matches = cartMatches } : null,
+                remixedBundles = remixedBundleMatches
                 // 未来：
                 // dwarf = dwarfDetail,
             };
@@ -165,9 +171,16 @@ namespace StardewSeedSearcher
                 return Results.Ok(seasons);
             });
 
+            app.MapGet("/api/remixed-bundles", () => Results.Ok(RemixedBundleData.Instance.GetCatalog()));
+
             // 搜索 API
             app.MapPost("/api/search", async (SearchRequest request) =>
             {
+                if (!RemixedBundlePredictor.TryCreate(request.RemixedBundleConditions ?? [], out var remixedBundles))
+                {
+                    return Results.BadRequest(new { message = "请选择同一房间内的收集包和该包的候选物品。" });
+                }
+
                 var weatherDetailsCache = new ConcurrentDictionary<int, WeatherDetailResult>();
                 var results = new List<int>();
                 var stopwatch = Stopwatch.StartNew();
@@ -176,6 +189,8 @@ namespace StardewSeedSearcher
 
                 // 配置所有搜种功能
                 var features = InitializeFeatures(request);
+                if (remixedBundles is not null)
+                    features.Add(remixedBundles);
 
                 var featurePassCounts = new ConcurrentDictionary<string, int>();
                 foreach (var f in features) featurePassCounts[f.Name] = 0;
@@ -605,7 +620,8 @@ namespace StardewSeedSearcher
             mineChest = request.MineChestConditions?.Count > 0,
             monsterLevel = request.MonsterLevelConditions?.Count > 0,
             desertFestival = request.DesertFestivalCondition != null && (request.DesertFestivalCondition.RequireJas || request.DesertFestivalCondition.RequireLeah),
-            cart = request.CartConditions?.Count > 0
+            cart = request.CartConditions?.Count > 0,
+            remixedBundles = request.RemixedBundleConditions?.Count > 0
         };
 
     }
@@ -641,6 +657,9 @@ namespace StardewSeedSearcher
         
         [JsonPropertyName("cartConditions")]
         public List<CartConditionDto> CartConditions { get; set; } = new();
+
+        [JsonPropertyName("remixedBundleConditions")]
+        public List<RemixedBundleCondition?>? RemixedBundleConditions { get; set; }
 
         [JsonPropertyName("outputLimit")]
         public int OutputLimit { get; set; }
